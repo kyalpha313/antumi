@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentAccounts, AgentUsage, UsageAutomationPolicy } from '@antumi/protocol'
+import { type AgentAccounts, type AgentUsage, UsageAutomationPolicy } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { UsageAutomation, dailyWarmSlot, type AutomationDeps } from './usage-automation'
 import { WarmupUncertain } from './quota-warmup'
@@ -48,6 +48,40 @@ describe('quota automation', () => {
     await ctx.reopen(); now += 11 * 60_000
     await ctx.automation.ensureQuota('codex')
     expect(vi.mocked(ctx.deps.consume).mock.calls[1]).toEqual(first)
+  })
+  it('checks at the six-minute boundary even when the next regular refresh is later', async () => {
+    const ctx = setup()
+    ctx.automation.configure({ ...ctx.policy, expiringReset: true, expiringResetHours: 0.1 })
+    await ctx.reopen()
+    expect(ctx.automation.state().policies[0]?.expiringResetHours).toBe(0.1)
+    now += 53 * 60_000
+    ctx.setReading({ ...ctx.reading, updatedAt: now })
+    await ctx.automation.tick()
+    expect(ctx.deps.consume).not.toHaveBeenCalled()
+    now += 60_000
+    await ctx.automation.tick()
+    expect(ctx.deps.consume).toHaveBeenCalledTimes(1)
+  })
+  it('keeps per-account thresholds when an older client saves a policy', async () => {
+    const ctx = setup()
+    ctx.accounts.accounts.push({ ...ctx.accounts.accounts[0]!, id: 'other' })
+    ctx.automation.configure({ ...ctx.policy, expiringResetHours: 0.5 })
+    ctx.automation.configure({ ...ctx.policy, account: 'other', expiringResetHours: 1.5 })
+    ctx.automation.configure({ ...ctx.policy, expiringReset: true })
+    await ctx.reopen()
+    expect(ctx.automation.state().policies.map((entry) => entry.expiringResetHours)).toEqual([0.5, 1.5])
+  })
+  it('does not spend a card that expired during refresh', async () => {
+    const ctx = setup()
+    ctx.automation.configure({ ...ctx.policy, expiringReset: true })
+    vi.mocked(ctx.deps.refresh).mockImplementation(async () => { now += 3600_000 })
+    await ctx.automation.tick()
+    expect(ctx.deps.consume).not.toHaveBeenCalled()
+  })
+  it('accepts tenths of an hour and rejects zero, negative and finer increments', () => {
+    const { policy } = setup()
+    for (const expiringResetHours of [0.1, 0.3, 1.5, 24]) expect(UsageAutomationPolicy.safeParse({ ...policy, expiringResetHours }).success).toBe(true)
+    for (const expiringResetHours of [0, -1, 0.15]) expect(UsageAutomationPolicy.safeParse({ ...policy, expiringResetHours }).success).toBe(false)
   })
   it('uses an expiring card only with eligible consumed quota and preserves explicit zero usage', async () => {
     const ctx = setup(); ctx.automation.configure({ ...ctx.policy, weekReset: false, expiringReset: true })

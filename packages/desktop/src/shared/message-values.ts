@@ -3329,6 +3329,8 @@ export interface MessageValues {
   "UsageAnalytics.weekHint": NoValues
   "UsageAnalytics.expiringReset": NoValues
   "UsageAnalytics.expiringHint": NoValues
+  "UsageAnalytics.expiringHours": NoValues
+  "UsageAnalytics.expiringHoursHint": NoValues
   "UsageAnalytics.invalidPolicy": NoValues
   "UsageAnalytics.warmupNote": NoValues
   "UsageAnalytics.recentActions": NoValues
